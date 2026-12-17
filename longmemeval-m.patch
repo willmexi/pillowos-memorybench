@@ -1,0 +1,246 @@
+diff --git a/src/benchmarks/longmemeval/pins.toml b/src/benchmarks/longmemeval/pins.toml
+index d5ea52f..88e561a 100644
+--- a/src/benchmarks/longmemeval/pins.toml
++++ b/src/benchmarks/longmemeval/pins.toml
+@@ -20,3 +20,4 @@ license = "MIT"
+ url_template = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/{commit}/{path}"
+ [sources.longmemeval_data.files]
+ "longmemeval_s_cleaned.json" = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
++"longmemeval_m_cleaned.json" = "9d79e5524794a2e6900a3aa9cb7d9152c5a3e8319c9a87c25494ba1eacee495f"
+diff --git a/src/benchmarks/longmemeval/protocol.ts b/src/benchmarks/longmemeval/protocol.ts
+index b6d70e2..cef1af3 100644
+--- a/src/benchmarks/longmemeval/protocol.ts
++++ b/src/benchmarks/longmemeval/protocol.ts
+@@ -1,5 +1,5 @@
+ /**
+- * LongMemEval-S (Wu et al., ICLR 2025, arXiv 2410.10813) under its authors' protocol.
++ * LongMemEval-S, and with `[benchmark] variant = "m"` LongMemEval-M (Wu et al., ICLR 2025, arXiv 2410.10813) under its authors' protocol.
+  *
+  * What the official protocol fixes, and how this follows it:
+  *
+@@ -17,7 +17,8 @@
+  * are recorded in every trace. PROTOCOL.md beside this file has the detail.
+  */
+ 
+-import { mkdirSync, readFileSync, writeFileSync } from "fs"
++import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "fs"
++import { createHash } from "crypto"
+ import { join } from "path"
+ import type {
+   AnswerRequest,
+@@ -47,7 +48,55 @@ import {
+   SUPPORTING_CONTEXT,
+ } from "./protocol-prompts"
+ 
+-const DATA = ["longmemeval_data", "longmemeval_s_cleaned.json"] as const
++const DATA_FILES = { s: "longmemeval_s_cleaned.json", m: "longmemeval_m_cleaned.json" } as const
++type Variant = keyof typeof DATA_FILES
++
++/**
++ * The elements of a top-level JSON array, parsed one at a time. LongMemEval-M is 2.7 GB, more than one string can
++ * hold, so it is read in chunks and split on the array's top-level commas (UTF-8 continuation bytes never equal the
++ * ASCII bytes looked at, so scanning bytes is safe).
++ */
++function* jsonArrayItems(path: string): Generator<any> {
++  const fd = openSync(path, "r")
++  const buf = Buffer.alloc(1 << 24)
++  const dec = new TextDecoder()
++  let depth = 0, inStr = false, esc = false, started = false
++  let parts: Buffer[] = []
++  try {
++    for (;;) {
++      const n = readSync(fd, buf, 0, buf.length, null)
++      if (n === 0) break
++      let from = -1
++      for (let i = 0; i < n; i++) {
++        const c = buf[i]
++        if (inStr) {
++          if (esc) esc = false
++          else if (c === 0x5c) esc = true
++          else if (c === 0x22) inStr = false
++          continue
++        }
++        if (c === 0x22) inStr = true
++        else if (c === 0x7b || c === 0x5b) {
++          if (!started) { started = true; continue } // the outer [
++          if (depth === 0) from = i
++          depth++
++        } else if (c === 0x7d || c === 0x5d) {
++          if (depth === 0) continue // the outer ]
++          depth--
++          if (depth === 0) {
++            parts.push(Buffer.from(buf.subarray(from === -1 ? 0 : from, i + 1)))
++            yield JSON.parse(dec.decode(Buffer.concat(parts)))
++            parts = []
++            from = -1
++          }
++        }
++      }
++      if (depth > 0) parts.push(Buffer.from(buf.subarray(from === -1 ? 0 : from, n)))
++    }
++  } finally {
++    closeSync(fd)
++  }
++}
+ const EVAL = ["longmemeval_code", "src/evaluation/evaluate_qa.py"] as const
+ const METRICS = ["longmemeval_code", "src/evaluation/print_qa_metrics.py"] as const
+ 
+@@ -110,8 +159,18 @@ function sessionText(date: string, turns: { role: string; content: string }[]):
+   return [`Session date: ${date}`, "", ...turns.map((t) => `${t.role}: ${t.content}`)].join("\n")
+ }
+ 
++/**
++ * Gives `doc` a `content` that is built when read. Defined at top level so the getter's closure holds only the
++ * date and the pooled turns, not the parsed dataset entry around it.
++ */
++function lazyContent(doc: ProtocolDoc, date: string, turns: { role: string; content: string }[]): void {
++  Object.defineProperty(doc, "content", { get: () => sessionText(date, turns), enumerable: true })
++}
++
+ export class LongMemEvalProtocol implements BenchmarkProtocol {
+-  readonly name = "longmemeval_s"
++  readonly name: "longmemeval_s" | "longmemeval_m"
++  private readonly variant: Variant
++  private readonly data: readonly [string, string]
+   private readonly dataPath: string
+   /**
+    * Optional, and always recorded as a deviation: a different judge model (for example once the official
+@@ -125,7 +184,12 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
+   constructor(settings: Record<string, any>) {
+     official.ensure(...EVAL)
+     official.ensure(...METRICS)
+-    this.dataPath = official.ensure(...DATA)
++    const variant = String(settings.variant ?? "s").toLowerCase()
++    if (variant !== "s" && variant !== "m") throw new Error(`[benchmark].variant must be "s" or "m", got ${pyRepr(variant)}`)
++    this.variant = variant
++    this.name = variant === "m" ? "longmemeval_m" : "longmemeval_s"
++    this.data = ["longmemeval_data", DATA_FILES[variant]] as const
++    this.dataPath = official.ensure(...this.data)
+     this.judgeOverride = settings.judge_model_override || null
+     this.judgeParamsOverride = settings.judge_params_override ?? null
+     this.readerPrompt = settings.reader_prompt ?? "tuned"
+@@ -140,7 +204,7 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
+   provenance(): Record<string, unknown> {
+     return {
+       paper: "arXiv:2410.10813 (ICLR 2025)",
+-      dataset: official.provenance(DATA[0], [DATA[1]]),
++      dataset: official.provenance(this.data[0], [this.data[1]]),
+       official_evaluation: official.provenance(EVAL[0], [EVAL[1], METRICS[1]]),
+       official_protocol: {
+         judge_model: JUDGE_MODEL,
+@@ -176,7 +240,12 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
+   }
+ 
+   load(): { units: ProtocolUnit[]; questions: ProtocolQuestion[] } {
+-    const data = JSON.parse(readFileSync(this.dataPath, "utf8")) as any[]
++    const data: Iterable<any> =
++      this.variant === "m" ? jsonArrayItems(this.dataPath) : (JSON.parse(readFileSync(this.dataPath, "utf8")) as any[])
++    // LongMemEval-M histories draw on one pool of sessions: the same turns are kept once in memory, and a document's
++    // text (its date line, then the turns) is built when it is read rather than stored, so 600M tokens of
++    // histories fit in memory. The text is the same either way.
++    const pool = new Map<string, { role: string; content: string }[]>()
+     const units: ProtocolUnit[] = []
+     const questions: ProtocolQuestion[] = []
+     for (const entry of data) {
+@@ -196,17 +265,32 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
+         const iso = isoOf(parsed[i])
+         // Only `role` and `content` are used. `has_answer` and the dataset's session ids (some of which start
+         // with "answer_") are gold labels and never leave this machine.
+-        const clean = sessions[i].map((t: any) => ({ role: t.role, content: t.content }))
++        let clean = sessions[i].map((t: any) => ({ role: t.role, content: t.content }))
+         const id = `session-${String(rank + 1).padStart(3, "0")}`
++        if (this.variant === "m") {
++          const key = createHash("sha1").update(JSON.stringify(clean)).digest("hex")
++          let kept = pool.get(key)
++          if (!kept) {
++            // A fresh copy of each string, so the pool does not keep the whole parsed entry alive behind it.
++            kept = clean.map((t) => ({ role: t.role, content: Buffer.from(t.content, "utf8").toString("utf8") }))
++            pool.set(key, kept)
++          }
++          clean = kept
++        }
+         turns.set(id, clean)
+-        return {
++        const date = dates[i]
++        const doc = {
+           id,
+-          content: sessionText(dates[i], clean),
+           date: iso,
+-          metadata: { sessionDate: dates[i], sessionDateISO: iso, sessionNumber: rank + 1 },
+-        }
++          metadata: { sessionDate: date, sessionDateISO: iso, sessionNumber: rank + 1 },
++        } as unknown as ProtocolDoc
++        if (this.variant === "m") lazyContent(doc, date, clean)
++        else doc.content = sessionText(date, clean)
++        return doc
+       })
+       units.push({ key: qid, docs, supportingContext: SUPPORTING_CONTEXT, meta: {}, turns })
++      // Each parsed M entry is about 5 MB of strings, almost all duplicates of the pool: collect them as we go.
++      if (this.variant === "m" && units.length % 25 === 0) (globalThis as any).Bun?.gc?.(true)
+       questions.push({
+         qid,
+         unit: qid,
+diff --git a/src/orchestrator/settings.ts b/src/orchestrator/settings.ts
+index 9942731..4cd757d 100644
+--- a/src/orchestrator/settings.ts
++++ b/src/orchestrator/settings.ts
+@@ -19,6 +19,7 @@ import { DEFAULT_ANSWERING_MODEL, getModelConfig } from "../utils/models"
+ /** The name a settings file gives each benchmark in [run].benchmark */
+ export const PROTOCOL_BENCHMARKS: Record<string, BenchmarkName> = {
+   longmemeval_s: "longmemeval",
++  longmemeval_m: "longmemeval",
+   locomo: "locomo",
+   beam: "beam",
+   atm_bench: "atmbench",
+diff --git a/src/protocol/audit.ts b/src/protocol/audit.ts
+index c2f9dc2..49cb711 100644
+--- a/src/protocol/audit.ts
++++ b/src/protocol/audit.ts
+@@ -30,6 +30,7 @@ const METADATA_KEYS = new Set([
+ ])
+ const LABELS_IN_DOCS: Record<string, string[]> = {
+   longmemeval_s: ["has_answer", "answer_session", "\\banswer_[0-9a-f]{6,}"],
++  longmemeval_m: ["has_answer", "answer_session", "\\banswer_[0-9a-f]{6,}"],
+   locomo: ["\\bD\\d+:\\d+\\b", "\\bevidence\\b\\s*[:=]", "adversarial_answer"],
+   // "rubric" as a field name, not the English word: conversation 100K-07 is about an essay graded with a rubric
+   beam: ["[\"']rubric[\"']\\s*:", "ideal_response", "expected_compliance"],
+@@ -39,7 +40,7 @@ const LABELS_IN_DOCS: Record<string, string[]> = {
+  * A namespace name is part of every request URL. LongMemEval question ids end in "_abs" for abstention
+  * questions, so a namespace named after the question id tells the service which questions have no answer.
+  */
+-const LABELS_IN_NAMESPACES: Record<string, string[]> = { longmemeval_s: ["_abs$"] }
++const LABELS_IN_NAMESPACES: Record<string, string[]> = { longmemeval_s: ["_abs$"], longmemeval_m: ["_abs$"] }
+ 
+ export interface AuditCheck {
+   check: string
+@@ -210,7 +211,7 @@ export function auditRun(runDir: string): AuditCheck[] {
+   // 5. Judge prompt against the authors' text (carried in the benchmark's protocol-prompts.ts and checked there
+   // against the pinned file)
+   const judged = traces.filter((t) => t.judge?.calls?.length)
+-  if (bench === "longmemeval_s" && judged.length) {
++  if ((bench === "longmemeval_s" || bench === "longmemeval_m") && judged.length) {
+     let diff = 0
+     for (const t of judged) {
+       const content = anscheckPrompt(
+diff --git a/src/protocol/ledger.ts b/src/protocol/ledger.ts
+index e054276..6904fdc 100644
+--- a/src/protocol/ledger.ts
++++ b/src/protocol/ledger.ts
+@@ -33,7 +33,16 @@ export function sha256Text(text: string): string {
+ }
+ 
+ export function sha256File(path: string): string {
+-  return createHash("sha256").update(readFileSync(path)).digest("hex")
++  // In chunks: a pinned file can be larger than one buffer (LongMemEval-M is 2.7 GB).
++  const h = createHash("sha256")
++  const fd = openSync(path, "r")
++  const buf = Buffer.alloc(1 << 24)
++  try {
++    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0; ) h.update(buf.subarray(0, n))
++  } finally {
++    closeSync(fd)
++  }
++  return h.digest("hex")
+ }
+ 
+ export type LedgerRecord = Record<string, unknown> & {

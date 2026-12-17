@@ -2,11 +2,13 @@
 
     python3 install.py path/to/memorybench
 
-Copies provider/index.ts to src/providers/pillow/ and registers it in the three places memorybench lists providers.
+Copies provider/index.ts to src/providers/pillow/ and registers it in the three places memorybench lists providers,
+then applies longmemeval-m.patch (memorybench at commit 5d50af4).
 Safe to run twice.
 """
 
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,4 +35,8 @@ patch("src/types/provider.ts", '| "filesystem" | "rag"', '| "filesystem" | "rag"
 patch("src/utils/config.ts", "    default:\n      throw new Error(`Unknown provider: ${provider}`)",
       '    case "pillow":\n      return { apiKey: "", baseUrl: process.env.PILLOW_URL || "http://127.0.0.1:8090" }\n'
       "    default:\n      throw new Error(`Unknown provider: ${provider}`)")
-print(f"pillow provider installed in {mb}")
+# LongMemEval-M: memorybench ships LongMemEval-S only. The patch adds `[benchmark] variant = "m"` (the authors' M file,
+# pinned by sha256), a loader that reads the 2.7 GB file in chunks, and chunked hashing of pinned files.
+if "longmemeval_m" not in (mb / "src/orchestrator/settings.ts").read_text():
+    subprocess.run(["git", "apply", str(here / "longmemeval-m.patch")], cwd=mb, check=True)
+print(f"pillow provider and LongMemEval-M installed in {mb}")

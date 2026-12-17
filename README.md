@@ -1,7 +1,7 @@
 # PillowOS on memorybench
 
 The adapter and settings behind PillowOS's LoCoMo results on [memorybench](https://github.com/supermemoryai/memorybench),
-Supermemory's open benchmark harness (MIT). Everything here is what we ran, unchanged, so anyone can check it.
+Supermemory's open benchmark harness (MIT). Everything here is what we ran, unchanged, so anyone can check it. Results on LoCoMo and LongMemEval-M.
 
 ## Results
 
@@ -22,6 +22,23 @@ session first. Same questions, reader, prompt and judge.
 
 Caveats: LoCoMo's judge is lenient (an answer on the same topic counts). Conversation 26 is Supermemory's tuning
 conversation and conversation 30 ours; without both, PillowOS scores 94.3%. Differences under about one point are noise.
+
+## LongMemEval-M
+
+All 500 questions. Each has its own history of about 475 sessions, 1.2M tokens (median); 605M tokens in all, too long
+for any reader to take whole. Judge: the authors' (gpt-4o-2024-08-06 with their per-type prompts). Answering model: Claude
+Sonnet 5.5. PillowOS in its search-only form (no dreaming), nothing tuned on M. `protocol verify` and `protocol audit` pass.
+
+| | Score |
+|---|---|
+| PillowOS, search only | **87.0%** (435/500); task-averaged 88.4%; abstention 93.3% |
+
+By type: single-session user 97.1%, single-session assistant 94.6%, knowledge update 92.3%, temporal 83.5%, preference
+83.3%, multi-session 79.7%. The reader was given a median of 17.6K tokens a question, about 1.5% of the history.
+
+memorybench ships LongMemEval-S only; `longmemeval-m.patch` (applied by `install.py`) adds the M file, pinned by sha256,
+and a loader that reads its 2.7 GB in chunks. Run with `configs/lme-m-pillow.toml`. Loading M embeds about 3.4M texts
+(about $100 of Gemini embeddings and 3-4 hours on our setup).
 
 ## Check it yourself
 
@@ -55,7 +72,8 @@ checks for answer leakage and judge-prompt changes, and `protocol report <run>` 
 |---|---|
 | `provider/index.ts` | memorybench provider: posts each session to `/add`, asks `/sleep` once a conversation is in, sends each question to `/search` |
 | `server/fullhistory.py` | the control: the same four routes, returning the whole conversation (Python standard library only) |
-| `configs/` | the settings files of each run: full run, conversation-26 pilot, control |
-| `install.py` | registers the provider in a memorybench checkout |
+| `configs/` | the settings files of each run: LoCoMo full run, conversation-26 pilot, control; LongMemEval-M |
+| `install.py` | registers the provider in a memorybench checkout and applies `longmemeval-m.patch` |
+| `longmemeval-m.patch` | adds LongMemEval-M to memorybench |
 
 MIT licence. LoCoMo (Maharana et al., ACL 2024) is CC BY-NC 4.0 and is not included here.

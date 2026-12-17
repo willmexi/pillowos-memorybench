@@ -1,0 +1,42 @@
+# FULL RUN. LongMemEval-M under memorybench's protocol (the authors' judge: gpt-4o-2024-08-06 with their per-type
+# prompts), PillowOS through src/providers/pillow. All 500 questions; each has its own history of about 475 sessions,
+# 1.2M tokens (median), too long for any reader to take whole, so there is no full-history control here.
+# PillowOS search only: no dreaming (`mbserver --wake-only`), passage budget 12000 tokens. No settings were tuned on
+# LongMemEval-M; the search settings are those of our LoCoMo and LongMemEval-S runs.
+[run]
+benchmark = "longmemeval_m"
+namespace_prefix = "pillow"
+
+[benchmark]
+variant = "m"
+
+[search]
+limit = 30
+
+[ingest]
+concurrency = 32                         # histories in parallel; sessions within one go in order, one at a time
+
+[answer]
+concurrency = 8
+
+[reader]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+rationale = """The reader of our LoCoMo runs and of Supermemory's published LoCoMo and LongMemEval-S runs, so the \
+score reflects the memory system. PillowOS is in its search-only form: at 600M tokens of histories, dreaming on every \
+session of every history is out of scale for one run."""
+drop_params = ["temperature"]
+params = { max_tokens = 16000 }
+
+[judge]
+provider = "openai"
+concurrency = 8
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
