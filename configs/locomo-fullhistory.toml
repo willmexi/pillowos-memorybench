@@ -1,0 +1,39 @@
+# CONTROL. LoCoMo under memorybench's protocol, everything as in pillow-full-1 except the memory system: the reader is
+# given every session of the conversation, oldest first, word for word (`mbserver --full-history`, through the same
+# provider). It measures what the reader scores with no memory system at all.
+# Reader and judge are the ones behind Supermemory's published 93.0: claude-sonnet-5-5 and gpt-4o-mini.
+[run]
+benchmark = "locomo"
+namespace_prefix = "full"
+dev_unit_keys = ["conv-26"]
+
+[benchmark]
+protocol = "llm_judge_mem0"
+judge_runs = 1
+
+[search]
+limit = 30
+
+[answer]
+concurrency = 8
+
+[reader]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+rationale = """The reader of pillow-full-1 and of Supermemory's published LoCoMo run (93.0), so this control differs from \
+pillow-full-1 only in what the reader is shown: the whole conversation instead of PillowOS's retrieval."""
+drop_params = ["temperature"]
+params = { max_tokens = 16000 }
+
+[judge]
+provider = "openai"
+concurrency = 8
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"

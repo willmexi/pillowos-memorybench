@@ -1,0 +1,41 @@
+# PILOT. LoCoMo under memorybench's protocol (Mem0's 2025 LLM judge, gpt-4o-mini, the same questions and reader prompt
+# as every provider), PillowOS through src/providers/pillow. One conversation (conv-26, 152 questions); marked PARTIAL.
+# Reader and judge are the ones behind Supermemory's published 93.0: claude-sonnet-5-5 and gpt-4o-mini.
+[run]
+benchmark = "locomo"
+namespace_prefix = "pillow"
+dev_unit_keys = ["conv-26"]
+[run.subset]
+max_units = 1
+
+[benchmark]
+protocol = "llm_judge_mem0"
+judge_runs = 1
+
+[search]
+limit = 30
+
+[answer]
+concurrency = 8
+
+[reader]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+rationale = """The reader of Supermemory's published LoCoMo run (93.0), so the two scores differ only in the memory \
+system. PillowOS's own settings are fixed: those of our held-out LoCoMo run pillow-v3 (night model gemini-3.5-flash, \
+passage budget 12000 tokens plus 3000 of memories, a dream after every session)."""
+drop_params = ["temperature"]
+params = { max_tokens = 16000 }
+
+[judge]
+provider = "openai"
+concurrency = 8
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
