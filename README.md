@@ -12,10 +12,12 @@ commit `5d50af4`. One judge run each.
 | | Score | Context given to the reader (median) |
 |---|---|---|
 | PillowOS | **94.7%** (1458/1540) | about 14.8K tokens |
-| Full history (no memory system, control) | pending | about 24K tokens |
+| Full history (no memory system, control) | 94.9% (1461/1540) | about 24K tokens |
 | Supermemory, published | 93.0% | about 4.8K tokens |
 
 By type, PillowOS: single-hop 96.9%, multi-hop 95.0%, temporal 92.2%, open-domain 82.3%.
+
+On the same questions PillowOS alone is right 22 times and full history alone 25 times: a tie, with PillowOS giving the reader about 40% fewer tokens. Under a strict judge: 90.9% vs 91.1%.
 
 The control changes one thing: instead of PillowOS's retrieval, the reader is given the whole conversation, oldest
 session first. Same questions, reader, prompt and judge.
